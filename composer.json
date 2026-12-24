@@ -1,0 +1,40 @@
+{
+    "name": "valgorithms/rigmesh-env",
+    "description": "OS-agnostic PHP runtime, php.ini, Composer, and pluggable toolchain environment manager for rigmesh.",
+    "type": "library",
+    "license": "MIT",
+    "repositories": [
+        {
+            "type": "vcs",
+            "url": "https://github.com/Valgorithms/rigmesh-protocol.git"
+        }
+    ],
+    "require": {
+        "php": "^8.6",
+        "valgorithms/rigmesh-protocol": "dev-master"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^12.0 || ^11.5"
+    },
+    "autoload": {
+        "psr-4": {
+            "Valgorithms\\Rigmesh\\Env\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Valgorithms\\Rigmesh\\Env\\Tests\\": "tests/"
+        }
+    },
+    "bin": [
+        "bin/rigmesh-env"
+    ],
+    "scripts": {
+        "test": "phpunit"
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true
+}
