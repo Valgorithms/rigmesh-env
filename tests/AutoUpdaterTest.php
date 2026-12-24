@@ -188,6 +188,50 @@ final class AutoUpdaterTest extends TestCase
         self::assertSame('v2', file_get_contents($target));
     }
 
+    public function testGitHubReleaseFetcherSelectsAssetsWithoutSkippingChecksumsOrPickingManifest(): void
+    {
+        $winAssets = [
+            ['name' => 'release-manifest.json', 'browser_download_url' => 'https://example.invalid/manifest.json'],
+            ['name' => 'rigmesh-hid-bridge-v0.3.0-windows-x86_64.exe', 'browser_download_url' => 'https://example.invalid/hid.exe'],
+            ['name' => 'rigmesh-peripherals-v0.3.0.tar.gz', 'browser_download_url' => 'https://example.invalid/periph.tar.gz'],
+            ['name' => 'SHA256SUMS.txt', 'browser_download_url' => 'https://example.invalid/SHA256SUMS.txt'],
+        ];
+
+        $matchedWin = \Valgorithms\Rigmesh\Env\Updater\GitHubReleaseFetcher::selectAssetAndChecksum(
+            $winAssets,
+            '/windows-x86_64\.exe$/'
+        );
+        self::assertSame('rigmesh-hid-bridge-v0.3.0-windows-x86_64.exe', $matchedWin['asset_name']);
+        self::assertSame('https://example.invalid/SHA256SUMS.txt', $matchedWin['checksum_url']);
+
+        $umbrellaAssets = [
+            ['name' => 'release-manifest.json', 'browser_download_url' => 'https://example.invalid/manifest.json'],
+            ['name' => 'rigmesh-v0.10.0.tar.gz', 'browser_download_url' => 'https://example.invalid/rigmesh.tar.gz'],
+            ['name' => 'SHA256SUMS.txt', 'browser_download_url' => 'https://example.invalid/SHA256SUMS.txt'],
+        ];
+        $matchedUmbrella = \Valgorithms\Rigmesh\Env\Updater\GitHubReleaseFetcher::selectAssetAndChecksum($umbrellaAssets);
+        self::assertSame('rigmesh-v0.10.0.tar.gz', $matchedUmbrella['asset_name']);
+        self::assertSame('https://example.invalid/SHA256SUMS.txt', $matchedUmbrella['checksum_url']);
+
+        $androidAssets = [
+            ['name' => 'release-manifest.json', 'browser_download_url' => 'https://example.invalid/manifest.json'],
+            ['name' => 'rigmesh-android-v0.4.0-release-unsigned.apk', 'browser_download_url' => 'https://example.invalid/unsigned.apk'],
+            ['name' => 'rigmesh-android-v0.4.0-release.apk', 'browser_download_url' => 'https://example.invalid/signed.apk'],
+            ['name' => 'SHA256SUMS.txt', 'browser_download_url' => 'https://example.invalid/SHA256SUMS.txt'],
+        ];
+        $matchedAndroid = \Valgorithms\Rigmesh\Env\Updater\GitHubReleaseFetcher::selectAssetAndChecksum($androidAssets);
+        self::assertSame('rigmesh-android-v0.4.0-release.apk', $matchedAndroid['asset_name']);
+        self::assertSame('https://example.invalid/SHA256SUMS.txt', $matchedAndroid['checksum_url']);
+
+        $unmatched = \Valgorithms\Rigmesh\Env\Updater\GitHubReleaseFetcher::selectAssetAndChecksum(
+            $winAssets,
+            '/macos-arm64\.tar\.gz$/'
+        );
+        self::assertNull($unmatched['asset_name']);
+        self::assertNull($unmatched['asset_url']);
+        self::assertSame('https://example.invalid/SHA256SUMS.txt', $unmatched['checksum_url']);
+    }
+
     private function removeDir(string $dir): void
     {
         if (!is_dir($dir)) {
