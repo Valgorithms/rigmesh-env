@@ -31,6 +31,15 @@ final class EnvTest extends TestCase
             OsEnvironment::LinuxNative,
             HostOsDetector::detect('Linux', 'Linux version 6.12.0-generic (buildd@ubuntu)')
         );
+        self::assertSame(OsEnvironment::Android, HostOsDetector::detect('Android'));
+        self::assertSame(
+            OsEnvironment::Android,
+            HostOsDetector::detect('Linux', 'Linux version 6.1.0-generic', ['ANDROID_ROOT' => '/system'])
+        );
+        self::assertSame(
+            OsEnvironment::Android,
+            HostOsDetector::detect('Linux', 'Linux version 6.1.75-android14-11-g1234', [])
+        );
     }
 
     public function testPhpVersionPolicyEnforcesLatestStableBranch(): void
