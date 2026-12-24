@@ -17,12 +17,26 @@ use Valgorithms\Rigmesh\Env\Toolchain\ComposerToolchainProvider;
 use Valgorithms\Rigmesh\Env\Toolchain\PhpToolchainProvider;
 use Valgorithms\Rigmesh\Env\Toolchain\ProcOpenCommandRunner;
 use Valgorithms\Rigmesh\Env\Toolchain\PythonToolchainProvider;
+use Valgorithms\Rigmesh\Env\Updater\AutoUpdater;
+use Valgorithms\Rigmesh\Env\Updater\GitHubReleaseFetcher;
 
 $cmd = $argv[1] ?? 'doctor';
 
 if ($cmd === 'ini-preview') {
     $builder = new PhpIniBuilder();
     echo $builder->build(HostOsDetector::detect());
+    exit(0);
+}
+
+if ($cmd === 'update-check') {
+    $repo = $argv[2] ?? '';
+    $version = $argv[3] ?? '';
+    if ($repo === '' || $version === '') {
+        fwrite(STDERR, "Usage: rigmesh-env update-check <owner/repo> <current-version>\n");
+        exit(2);
+    }
+    $updater = new AutoUpdater(new GitHubReleaseFetcher());
+    echo json_encode($updater->check($repo, $version)->toArray(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL;
     exit(0);
 }
 
