@@ -51,10 +51,46 @@ final class GitHubReleaseFetcher implements ReleaseFetcherInterface
         $tag = (string) $release['tag_name'];
         $version = SemVer::normalize($tag);
         $assets = is_array($release['assets'] ?? null) ? $release['assets'] : [];
+        $selected = self::selectAssetAndChecksum($assets, $assetPattern);
+        $assetName = $selected['asset_name'];
+        $assetUrl = $selected['asset_url'];
+        $checksumAssetUrl = $selected['checksum_url'];
+        $sha256 = null;
 
+        if ($checksumAssetUrl !== null && $assetName !== null && $assetName !== '') {
+            $checksumText = $this->httpGetRaw($checksumAssetUrl);
+            $digests = ChecksumVerifier::parseChecksumFile($checksumText);
+            $sha256 = $digests[$assetName] ?? null;
+        }
+
+        return new ReleaseInfo(
+            repository: $repository,
+            tagName: $tag,
+            version: $version,
+            assetName: $assetName,
+            assetUrl: $assetUrl,
+            sha256: $sha256,
+            releaseUrl: isset($release['html_url']) ? (string) $release['html_url'] : null,
+            prerelease: (bool) ($release['prerelease'] ?? false),
+            publishedAt: isset($release['published_at']) ? (string) $release['published_at'] : null,
+            notes: isset($release['body']) ? (string) $release['body'] : null,
+        );
+    }
+
+    /**
+     * Scan all release assets so SHA256SUMS is always captured even when it sorts after a matched asset.
+     *
+     * @param array<mixed> $assets
+     * @return array{asset_name: ?string, asset_url: ?string, checksum_url: ?string}
+     */
+    public static function selectAssetAndChecksum(array $assets, ?string $assetPattern = null): array
+    {
+        $hasPattern = $assetPattern !== null && $assetPattern !== '';
         $checksumAssetUrl = null;
-        $chosenAsset = null;
-        $fallbackAsset = null;
+        $patternMatch = null;
+        $preferredFallback = null;
+        $otherFallback = null;
+        $manifestFallback = null;
 
         foreach ($assets as $asset) {
             if (!is_array($asset)) {
@@ -71,41 +107,43 @@ final class GitHubReleaseFetcher implements ReleaseFetcherInterface
                 continue;
             }
 
-            if ($assetPattern !== null && $assetPattern !== '' && @preg_match($assetPattern, $name) === 1) {
-                $chosenAsset = $asset;
-                break;
+            if ($hasPattern) {
+                if ($patternMatch === null && @preg_match($assetPattern, $name) === 1) {
+                    $patternMatch = ['name' => $name, 'url' => $downloadUrl];
+                }
+                continue;
             }
 
-            if ($fallbackAsset === null && (str_ends_with($name, '.tar.gz') || str_ends_with($name, '.apk') || str_ends_with($name, '.zip'))) {
-                $fallbackAsset = $asset;
-            } elseif ($fallbackAsset === null) {
-                $fallbackAsset = $asset;
+            $lower = strtolower($name);
+            if ($lower === 'release-manifest.json') {
+                $manifestFallback ??= ['name' => $name, 'url' => $downloadUrl];
+                continue;
+            }
+
+            $isSignedApk = str_ends_with($lower, '.apk') && !str_contains($lower, '-unsigned');
+            $isPackage = str_ends_with($lower, '.tar.gz')
+                || str_ends_with($lower, '.zip')
+                || $isSignedApk
+                || str_ends_with($lower, '.exe')
+                || str_ends_with($lower, '.dll')
+                || str_ends_with($lower, '.so');
+
+            if ($isPackage) {
+                $preferredFallback ??= ['name' => $name, 'url' => $downloadUrl];
+            } else {
+                $otherFallback ??= ['name' => $name, 'url' => $downloadUrl];
             }
         }
 
-        $selected = $chosenAsset ?? $fallbackAsset;
-        $assetName = is_array($selected) ? (string) ($selected['name'] ?? '') : null;
-        $assetUrl = is_array($selected) ? (string) ($selected['browser_download_url'] ?? '') : null;
-        $sha256 = null;
+        $chosen = $hasPattern
+            ? $patternMatch
+            : ($preferredFallback ?? $otherFallback ?? $manifestFallback);
 
-        if ($checksumAssetUrl !== null && $assetName !== null && $assetName !== '') {
-            $checksumText = $this->httpGetRaw($checksumAssetUrl);
-            $digests = ChecksumVerifier::parseChecksumFile($checksumText);
-            $sha256 = $digests[$assetName] ?? null;
-        }
-
-        return new ReleaseInfo(
-            repository: $repository,
-            tagName: $tag,
-            version: $version,
-            assetName: $assetName !== '' ? $assetName : null,
-            assetUrl: $assetUrl !== '' ? $assetUrl : null,
-            sha256: $sha256,
-            releaseUrl: isset($release['html_url']) ? (string) $release['html_url'] : null,
-            prerelease: (bool) ($release['prerelease'] ?? false),
-            publishedAt: isset($release['published_at']) ? (string) $release['published_at'] : null,
-            notes: isset($release['body']) ? (string) $release['body'] : null,
-        );
+        return [
+            'asset_name' => $chosen !== null ? $chosen['name'] : null,
+            'asset_url' => $chosen !== null ? $chosen['url'] : null,
+            'checksum_url' => $checksumAssetUrl,
+        ];
     }
 
     public function downloadToFile(string $url, string $destinationPath): void
@@ -125,14 +163,18 @@ final class GitHubReleaseFetcher implements ReleaseFetcherInterface
             throw new RuntimeException('Failed to initialize cURL handle.');
         }
 
-        curl_setopt_array($ch, [
+        $opts = [
             CURLOPT_FILE => $fp,
             CURLOPT_FOLLOWLOCATION => true,
             CURLOPT_MAXREDIRS => 5,
             CURLOPT_TIMEOUT => $this->timeoutSeconds,
             CURLOPT_FAILONERROR => true,
             CURLOPT_HTTPHEADER => $this->buildHeaders('application/octet-stream'),
-        ]);
+        ];
+        if (defined('CURLSSLOPT_NATIVE_CA')) {
+            $opts[CURLOPT_SSL_OPTIONS] = CURLSSLOPT_NATIVE_CA;
+        }
+        curl_setopt_array($ch, $opts);
 
         $ok = curl_exec($ch);
         $err = curl_error($ch);
@@ -167,13 +209,17 @@ final class GitHubReleaseFetcher implements ReleaseFetcherInterface
             throw new RuntimeException('Failed to initialize cURL handle.');
         }
 
-        curl_setopt_array($ch, [
+        $opts = [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_FOLLOWLOCATION => true,
             CURLOPT_MAXREDIRS => 5,
             CURLOPT_TIMEOUT => $this->timeoutSeconds,
             CURLOPT_HTTPHEADER => $this->buildHeaders('application/vnd.github+json'),
-        ]);
+        ];
+        if (defined('CURLSSLOPT_NATIVE_CA')) {
+            $opts[CURLOPT_SSL_OPTIONS] = CURLSSLOPT_NATIVE_CA;
+        }
+        curl_setopt_array($ch, $opts);
 
         $body = curl_exec($ch);
         $err = curl_error($ch);
