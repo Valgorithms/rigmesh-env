@@ -41,11 +41,11 @@ final class ChecksumVerifier
         if (preg_match('/^[0-9a-f]{64}$/', $expected) !== 1) {
             throw new InvalidArgumentException('Expected SHA-256 digest must be 64 hex characters.');
         }
-        if (!is_file($filePath) || !is_readable($filePath)) {
+        if (!is_file($filePath)) {
             return false;
         }
 
-        $actual = hash_file('sha256', $filePath);
+        $actual = @hash_file('sha256', $filePath);
         if (!is_string($actual)) {
             return false;
         }
